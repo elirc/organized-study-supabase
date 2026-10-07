@@ -36,7 +36,7 @@ What to copy: deployment-specific behavior should have a dedicated adapter. Do n
 
 ## Risky Pattern To Review
 
-`apps/studio/lib/api/apiWrapper.ts:54-56` returns the caught `error` object directly in a 500 response. That can be convenient during development, but a production hardening pass should serialize a safe message and request ID instead.
+`apps/studio/lib/api/apiWrapper.ts:54-56` returns the caught `error` object directly in a 500 response. That can be convenient during development, but a production hardening pass should serialize a safe message and request ID instead. Two details make this a good review exercise. (1) `JSON.stringify` of a real `Error` is `{}`, because its fields are non-enumerable. (2) The `try` wraps `return handler(...)` at line 53 with no `await`, so async handler rejections never reach this `catch`. Fix the `await` first, then the payload.
 
 ## Practice Tasks
 

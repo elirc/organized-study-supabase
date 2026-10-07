@@ -302,9 +302,10 @@ Story 7 because both improve API safety.
 
 **The Story:** As a security-conscious maintainer, I want unhandled API errors to return a stable public message so that implementation details are not exposed.
 
-**Why This Story Matters:** `apiWrapper` currently returns `{ error }` on 500 (`apps/studio/lib/api/apiWrapper.ts:54-56`).
+**Why This Story Matters:** `apiWrapper` currently returns `{ error }` on 500 (`apps/studio/lib/api/apiWrapper.ts:54-56`). There is a more basic problem first. Line 53 is `return handler(req, res, claims)` with no `await`, so a rejection from an `async` handler never reaches that `catch`. Fixing only the payload would leave most real errors (every route handler is `async`) untouched.
 
 **Acceptance Criteria:**
+- [ ] The handler call is awaited, so async rejections are caught.
 - [ ] Unhandled errors return a stable 500 message.
 - [ ] Error details are logged or captured for maintainers.
 - [ ] Auth failures still return 401.
@@ -321,7 +322,7 @@ Story 7 because both improve API safety.
 2. Replace raw error response with stable `{ error: { message } }`.
 3. Add Sentry or console logging consistent with existing server code.
 4. Preserve `isResponseOk` behavior.
-5. Add test for thrown handler error.
+5. Add two tests: a *synchronous* throw and an `async` handler that rejects. **Check:** the async test must fail on today's code (the wrapper's promise rejects) and pass after you add `await`. If it passes before your change, the test isn't exercising the bug.
 
 **Testing and Verification Plan:**
 Run the wrapper test file only. Then consider `pnpm --prefix ./apps/studio test` if time allows.

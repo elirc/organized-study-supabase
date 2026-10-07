@@ -28,11 +28,13 @@ for await (const page of fetchTableRowsPages(...)) {
 }
 ```
 
-Finding: Query preflight is a good safety guard. `executeSql` runs `EXPLAIN` and rejects expensive queries (`apps/studio/data/sql/execute-sql-query.ts:105-134`). A senior would monitor false positives and cost threshold tuning.
+Finding: Query preflight is a good safety guard. `executeSql` runs `EXPLAIN` and rejects expensive queries (`apps/studio/data/sql/execute-sql-query.ts:105-134`). A senior would monitor false positives and cost threshold tuning, and would notice that the guard **fails open** by design. The comment at 106-109 says errors are intentionally unhandled, `costCheck` missing yields `cost = 0` (125), and so any SQL that `EXPLAIN` can't parse skips the guard. That includes multi-statement or transaction-wrapped SQL, where `explain BEGIN; ...` errors. That is a reasonable UX trade-off, but it means the preflight is a hint, not a limit. **Check:** `saveOperationQueue` sends transaction-wrapped SQL (`wrapWithTransaction`, `packages/pg-meta/src/query/Query.utils.ts:439`). Does it even ask for `preflightCheck`? Read its `executeSql` call (`operation-queue-save-mutation.ts:108-114`), then say what would happen if it did.
 
 ## Security Audit
 
-Finding: API wrapper catches errors but returns raw `error` inside JSON (`apps/studio/lib/api/apiWrapper.ts:54-56`). That can leak implementation details depending on serialization.
+Finding (the bigger one): the "global catchall" mostly doesn't catch. `apiWrapper` does `return handler(req, res, claims)` at `apps/studio/lib/api/apiWrapper.ts:53` **without `await`**. Inside an `async` function, returning an un-awaited promise means a rejection from the async handler skips the `try/catch` (37-56) entirely and goes to Next's default error handling. The catch only sees synchronous throws and failures inside `apiAuthenticate` (42). Fix: `return await handler(req, res, claims)`. **Check:** write a two-line test in the style of `apps/studio/lib/api/apiWrappers.test.ts` with a handler of `async () => { throw new Error('x') }`. Today the wrapper's promise rejects instead of resolving with a 500.
+
+Finding: the catch returns raw `error` inside JSON (`apps/studio/lib/api/apiWrapper.ts:54-56`). The leak risk is subtler than it looks. `JSON.stringify(new Error('x'))` is `{}` because `message` and `stack` are non-enumerable, so real `Error`s leak *nothing*, including the message the client needs. Plain objects thrown by libraries (for example a pg error-like object) leak all their fields. Either way the payload is wrong. Return a stable `{ error: { message } }` and log the rest.
 
 Suggested corrected direction:
 
@@ -44,9 +46,9 @@ catch (error) {
 }
 ```
 
-Finding: Self-hosted auth is bypassed in `withAuth` (`apps/studio/hooks/misc/withAuth.tsx:29-32`). This may be intentional for local deployments, but the threat model should be explicit in deployment docs.
+Finding: Self-hosted auth is bypassed in `withAuth` (`apps/studio/hooks/misc/withAuth.tsx:29-32`). That is the *client* HOC. The server side matters more. `apiWrapper` authenticates only when `IS_PLATFORM && withAuth` (`apps/studio/lib/api/apiWrapper.ts:41`), and `pages/api/platform/pg-meta/[ref]/query/index.ts:8-9` opts in with `withAuth: true`. On self-hosted (`IS_PLATFORM` false), that route therefore forwards **any SQL in `req.body.query`** to pg-meta (`handlePost`, 23-37) with no Studio-level authentication. The whole security model of a self-hosted Studio is "something in front of it", typically the Kong `basic-auth` plugin on the dashboard route in the docker setup (`docker/volumes/api/kong.yml:406`, credentials from `DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`). That is a legitimate design, but it is the one sentence every self-hoster must know: never expose Studio's port directly. **Check:** grep `apps/studio/pages/api` for `withAuth: true` and explain why every one of those routes is unauthenticated on self-hosted.
 
-Finding: SQL paths are moving toward `SafeSqlFragment`, supported by recent commits such as `12869fcd9f studio: flip executeSql signature to SafeSqlFragment (7/7)`. That is a positive security trend.
+Finding: SQL paths are moving toward `SafeSqlFragment`: `ExecuteSqlVariables.sql` is typed as one (`apps/studio/data/sql/execute-sql-query.ts:28-44`). That is a positive security trend. Note the escape hatch in `saveOperationQueue`, which strips a trailing `;` and re-casts with `as SafeSqlFragment` (`apps/studio/data/table-rows/operation-queue-save-mutation.ts:99-101`). The cast is safe here only because the input was already a `SafeSqlFragment`, and it is the pattern a reviewer should watch for elsewhere. (The commit `12869fcd9f` cited in the original notes came from the source checkout. This import has a single snapshot commit, so `git log` here won't show it.)
 
 ## TypeScript Discipline Review
 
@@ -73,7 +75,7 @@ Risk:
 
 Vitest is configured for jsdom with React plugin and path aliases (`apps/studio/vitest.config.ts:12-49`). Studio has many tests, including retry behavior for table rows (`apps/studio/data/table-rows/table-rows-query.test.ts:5-38`) and Supabase client construction (`apps/studio/lib/project-supabase-client.test.ts:15-124`).
 
-Gap: operation queue transactional behavior is important enough to deserve tests around `saveOperationQueue`, especially sorting and invalidation.
+Gap: operation queue transactional behavior is important enough to deserve tests around `saveOperationQueue`, especially sorting and invalidation. The sort (`sortOperations`, `apps/studio/data/table-rows/operation-queue-save-mutation.ts:72-82`) reorders the user's edits by *type*: DELETE → ADD → EDIT. `Array.prototype.sort` is stable, so order within a type survives, but cross-type order does not. A user who edits a cell and *then* deletes that row gets DELETE first and an EDIT that matches zero rows. That is harmless, but worth a test that pins it. A user who changes a unique column on row A and then adds row B reusing A's old value gets ADD before EDIT, so the transaction fails on the unique constraint even though the user's own order was valid. That is a real edge case to discuss.
 
 ## Example Test To Add Later
 
@@ -103,6 +105,8 @@ describe('saveOperationQueue', () => {
 
 ## Git History Learning Exercise
 
+Snapshot caveat: this study import is a single-commit snapshot, so the hashes below came from the original working checkout and cannot be inspected here. Treat them as themes to look up in upstream `supabase/supabase`. The React 19 / Next 16 claim *is* verifiable here: `pnpm-workspace.yaml:24-29` pins `next: 16.2.6` and `react: ^19.2.6`. The repo's own `.claude/CLAUDE.md` still says "React 18", which is stale.
+
 Recent commits suggest active themes:
 
 - `12869fcd9f`: finish moving `executeSql` to `SafeSqlFragment`; implies SQL safety is a current priority.
@@ -116,7 +120,7 @@ Recent commits suggest active themes:
 | Item | Effort | Impact | Risk | Why It Matters |
 | --- | --- | --- | --- | --- |
 | Stream CSV export | Medium | High | Medium | Prevents browser crashes on large tables. |
-| Harden `apiWrapper` error payloads | Small | High | Low | Reduces accidental data leakage. |
+| `await` the handler in `apiWrapper`, then harden its error payloads | Small | High | Low | Makes the catchall actually catch async errors and stops the `{}`/raw-object payloads. |
 | Add operation queue tests | Small | Medium | Low | Protects transactional edit behavior. |
 | Decompose `TableGridEditor` orchestration | Medium | Medium | Medium | Improves maintainability around permissions/routing/grid rendering. |
 | Document platform vs self-hosted auth model | Small | High | Low | Makes deployment security assumptions explicit. |

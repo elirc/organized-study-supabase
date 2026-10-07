@@ -132,7 +132,7 @@ catch (error) {
 }
 ```
 
-**The Aha Moment:** A catch block is a security boundary.
+**The Aha Moment:** A catch block is a security boundary, but only for errors that actually reach it. Line 53 returns `handler(...)` without `await`, so async handler rejections bypass this `catch`. Also, `JSON.stringify(new Error())` is `{}`, so for real `Error`s the "leak" is an empty object. The danger is plain error-like objects. In self-hosted mode (`IS_PLATFORM` false, line 41) no API route authenticates at all. Studio relies on Kong `basic-auth` in front (`docker/volumes/api/kong.yml:406`).
 
 **Socratic Checkpoint:** Where is bearer auth parsed? What does self-hosted skip? Where is SQL type safety enforced? Where could errors leak? What would you change first?
 
@@ -181,7 +181,7 @@ it('should retry on 429 errors with exponential backoff', async () => {
 
 **Design Intent Before You Read the Code:** Do not read commits as trivia. Read them as signals about risk, ownership, and evolution.
 
-**Find It In The Code:** Run `git log --oneline -n 12`. In this checkout, recent themes included SafeSql migration, React 19 upgrade, UI suffix cleanup, telemetry, and mobile overflow fixes.
+**Find It In The Code:** Run `git log --oneline -n 12` *in an upstream clone of supabase/supabase*. This study import is a single snapshot commit, so `git log` here shows only the import. The hashes below were recorded from the original working checkout. Recent themes there included SafeSql migration, React 19 upgrade, UI suffix cleanup, telemetry, and mobile overflow fixes. You can confirm the React 19 / Next 16 part locally in `pnpm-workspace.yaml:24-29`.
 
 ```text
 12869fcd9f studio: flip executeSql signature to SafeSqlFragment (7/7)

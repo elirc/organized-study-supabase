@@ -36,7 +36,7 @@ What to copy: E2E tests should prove the user-visible contract, not implementati
 
 ## Gaps And Watch Points
 
-The docs identify some risky behavior that would benefit from additional tests: large CSV export failure handling, safe 500 serialization in `apiWrapper`, and operation queue edge cases when multiple operations target the same row.
+The docs identify some risky behavior that would benefit from additional tests: large CSV export failure handling, safe 500 serialization in `apiWrapper` (including an `async` handler that rejects, which today escapes the catch because line 53 lacks `await`), and operation queue edge cases when multiple operations target the same row. `sortOperations` (`apps/studio/data/table-rows/operation-queue-save-mutation.ts:72-82`) reorders by type (DELETE → ADD → EDIT), so the user's cross-type order is not preserved.
 
 ## Practice Tasks
 

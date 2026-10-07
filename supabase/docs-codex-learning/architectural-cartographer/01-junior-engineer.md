@@ -164,7 +164,7 @@ useEffect(() => {
 
 ## Three Backend Route Or Function Anatomies
 
-1. API wrapper: `apps/studio/lib/api/apiWrapper.ts:27-57`. It optionally authenticates, passes claims to handlers, and catches unhandled errors.
+1. API wrapper: `apps/studio/lib/api/apiWrapper.ts:27-57`. It authenticates only on the hosted platform (`IS_PLATFORM && withAuth`, line 41), passes claims to handlers, and is *meant* to catch unhandled errors. Look closely at line 53: the handler's promise is returned without `await`, so async errors escape the `try`. The senior guide explains why that matters.
 
 2. API auth: `apps/studio/lib/api/apiAuthenticate.ts:37-52`. It extracts a bearer token, calls GoTrue claims lookup, and fails if claims are missing.
 

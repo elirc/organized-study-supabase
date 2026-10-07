@@ -33,7 +33,8 @@ The table editor flow proves the pattern: `apps/studio/pages/project/[ref]/edito
 Technical debt register:
 
 - Large exports load rows into memory (`apps/studio/data/table-rows/table-rows-query.ts:200-205`, `apps/studio/data/table-rows/table-rows-query.ts:228-305`).
-- API wrapper returns raw error payloads (`apps/studio/lib/api/apiWrapper.ts:54-56`).
+- API wrapper returns raw error payloads (`apps/studio/lib/api/apiWrapper.ts:54-56`), and because line 53 doesn't `await` the handler, async errors bypass that catch entirely.
+- Self-hosted Studio API routes do no authentication of their own (`IS_PLATFORM && withAuth`, `apps/studio/lib/api/apiWrapper.ts:41`). This includes the arbitrary-SQL proxy `pages/api/platform/pg-meta/[ref]/query/index.ts`. Exposure depends entirely on the Kong `basic-auth` in front (`docker/volumes/api/kong.yml:406`).
 - Table grid component has known readability debt (`apps/studio/components/interfaces/TableGridEditor/TableGridEditor.tsx:114-117`).
 - Some payload typing remains broad (`apps/studio/data/table-rows/table-row-update-mutation.ts:15-16`).
 
